@@ -18,7 +18,7 @@ Use Elixis when an agent needs to turn scattered reference material, a GitHub re
 ## Choose A Surface
 
 - CLI: best for local operator work such as `ingest`, `run`, `extract`, `patterns`, `name`, `corpus inspect`, and `serve`.
-- MCP: best for agent hosts that need `ingest_source`, `create_market_kit`, `run_game`, `create_soul`, `extract_entities`, `analyze_patterns`, `research_name`, or `name_from_identity`.
+- MCP: best for agent hosts that need `ingest_source`, `create_market_kit`, `run_game`, `create_soul`, `extract_entities`, `analyze_patterns`, `translate_text`, `research_name`, or `name_from_identity`.
 - HTTP API: best for local app/server workflows after `python -m elixis serve`.
 
 ## Workflow

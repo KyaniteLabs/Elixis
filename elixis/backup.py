@@ -4,6 +4,7 @@ Manages backup creation, rotation, and restoration of .elixis/ data.
 """
 
 import os
+import copy
 import re
 import shutil
 import tarfile
@@ -144,7 +145,7 @@ def create_backup() -> Dict:
                 if item_resolved == backup_dir_resolved or backup_dir_resolved in item_resolved.parents:
                     continue
                 if item.is_file():
-                    arcname = item.relative_to(data_dir.parent)
+                    arcname = Path(".elixis") / item.relative_to(data_dir)
                     tar.add(item, arcname=arcname)
                     backup_info["files_backed_up"] += 1
 
@@ -239,10 +240,16 @@ def restore_backup(backup_name: str, force: bool = False) -> Dict:
                 parts = member_name.split("/")
                 if member_name.startswith("/") or ".." in parts:
                     continue
-                if not parts or parts[0] != ".elixis":
+                if not parts or parts[0] not in {".elixis", data_dir.name}:
                     continue
-                if member.issym() or member.islnk():
+                if not (member.isfile() or member.isdir()):
                     continue
+                target = (data_dir / Path(*parts[1:])).resolve()
+                backup_resolved = backup_dir.resolve()
+                if target == backup_resolved or backup_resolved in target.parents:
+                    continue
+                member = copy.copy(member)
+                member.name = str(Path(data_dir.name, *parts[1:]))
                 members.append(member)
 
             if not members:
@@ -266,10 +273,25 @@ def restore_backup(backup_name: str, force: bool = False) -> Dict:
 
             # Clear existing data only after the incoming archive is valid.
             if data_dir.exists():
-                shutil.rmtree(data_dir)
+                backup_resolved = backup_dir.resolve()
+                if data_dir.resolve() in backup_resolved.parents:
+                    def clear_except_backups(directory):
+                        for item in directory.iterdir():
+                            resolved = item.resolve()
+                            if resolved == backup_resolved:
+                                continue
+                            if resolved in backup_resolved.parents and item.is_dir() and not item.is_symlink():
+                                clear_except_backups(item)
+                            elif item.is_dir() and not item.is_symlink():
+                                shutil.rmtree(item)
+                            else:
+                                item.unlink()
+                    clear_except_backups(data_dir)
+                else:
+                    shutil.rmtree(data_dir)
 
             extract_dir = data_dir.parent
-            tar.extractall(path=extract_dir, members=members)
+            tar.extractall(path=extract_dir, members=members, filter="data")
             result["files_restored"] = sum(1 for m in members if m.isfile())
 
         result["success"] = True

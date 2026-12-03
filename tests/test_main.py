@@ -64,7 +64,8 @@ class TestMain:
 
         mock_app_main.assert_not_called()
         assert result == 0
-        assert "elixis 1.0.0" in capsys.readouterr().out
+        from elixis import __version__
+        assert f"elixis {__version__}" in capsys.readouterr().out
 
     @patch("app.main")
     def test_unknown_argument_fails_before_starting_server(self, mock_app_main, capsys):

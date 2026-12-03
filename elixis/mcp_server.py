@@ -23,8 +23,11 @@ from .naming import research_name
 from .service import LENSES, InvalidInput, prepare_text
 from .translate import translate_text
 
+from . import __version__
+
 _SERVER_NAME = "elixis"
-_SERVER_VERSION = "1.0.0"
+
+_SERVER_VERSION = __version__
 _PROTOCOL_VERSION = "2024-11-05"
 
 _TOOLS = [
@@ -131,7 +134,7 @@ _TOOLS = [
                 "name": {"type": "string", "description": "Name to research."},
                 "context": {"type": "string", "description": "Context for the name (e.g. 'AI startup', 'creative agency')."},
                 "generate_variants": {"type": "boolean", "description": "Whether to generate name variants (default: true)."},
-                "source": {"type": "string", "description": "Variant source: 'general' (LLM freeform) or 'taxonomy' (scientific names). Default: 'general'.", "enum": ["general", "taxonomy"]},
+                "source": {"type": "string", "description": "Variant source: 'general' (LLM freeform) or 'taxonomy' (scientific names). Default: 'taxonomy'.", "enum": ["general", "taxonomy"]},
             },
             "required": ["name"],
         },
@@ -344,7 +347,7 @@ def _tool_research_name(args):
     name = args.get("name", "")
     context = args.get("context", "")
     generate_variants = args.get("generate_variants", True)
-    source = args.get("source", "general")
+    source = args.get("source", "taxonomy")
     if not name or not name.strip():
         return {"content": [{"type": "text", "text": "Error: 'name' must be a non-empty string"}], "isError": True}
     report = research_name(name, context, generate_variants, source=source)

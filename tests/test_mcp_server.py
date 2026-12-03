@@ -57,6 +57,11 @@ class TestMcpServer(unittest.TestCase):
         self.assertIn("ingest_source", names)
         self.assertIn("create_market_kit", names)
 
+    @patch("elixis.mcp_server.research_name", return_value={})
+    def test_research_name_defaults_to_taxonomy(self, mock_research):
+        mcp_server._tool_research_name({"name": "Elixis"})
+        self.assertEqual(mock_research.call_args.kwargs["source"], "taxonomy")
+
     def test_run_game_rejects_invalid_lens(self):
         result = mcp_server._tool_run_game({
             "brain_dump": "Athena and Batman as design references",
