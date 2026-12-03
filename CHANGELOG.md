@@ -14,12 +14,17 @@ This project follows the intent of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Restore backups with a custom data directory and report unavailable translation models consistently as HTTP 503 before starting a stream.
+- Default MCP naming research to taxonomy, matching the CLI.
+
 - Streaming identity synthesis now finishes the game in the `resolution` phase and records the output, like the non-streaming path.
 - Calling `declare_themes()` again without new input on a game in progress is refused instead of keeping stale threads and duplicating tensions.
 - A backup that fails while writing no longer leaves a partial archive behind for `list_backups()` and restore to pick up.
 - Offline entity extraction now reads a comma-separated list of short names ("Athena, Batman, Miyamoto Musashi") as separate entities. The first name used to swallow the rest as its source, and one-word names such as "Batman" were dropped. A single comma still means "Name, Source".
 
 ### Changed
+
+- Bump the package and plugin version to 1.1.0. The historical `v1.0.0` tag is unchanged; no new release tag is implied.
 
 - **Internal: one service module behind every surface.** The new `elixis/service.py` (`prepare_text`, `synthesize` returning a `SynthesisRun`, `patterns`, `name_from_identity`) owns input validation, engine orchestration and result shaping. The CLI, MCP server and HTTP pipelines now call it instead of each re-wiring `GameEngine`. Output is unchanged across all three surfaces.
 

@@ -259,6 +259,10 @@ hermes plugins install elixis --enable
 
 The plugin registers one MCP server, `elixis`, exposing exactly nine tools: `create_soul`, `run_game`, `extract_entities`, `analyze_patterns`, `translate_text`, `research_name`, `name_from_identity`, `ingest_source`, `create_market_kit`. Portable packages install disabled; `--enable` (or `hermes plugins enable elixis`) turns the server on, and the tools become available after `mcp.reload` or the next session.
 
+The MCP tools cover identity synthesis (`create_soul`, `run_game`), entity extraction and pattern analysis (`extract_entities`, `analyze_patterns`), translation (`translate_text`), naming (`research_name`, `name_from_identity`), and corpus/market-kit creation (`ingest_source`, `create_market_kit`). `research_name` and the CLI `name` command default to taxonomy variants; set `source` to `general` for freeform variants. See `elixis/mcp_server.py` for input schemas.
+
+Version 1.1.0 describes the current Elixis surfaces. The existing `v1.0.0` tag points to the earlier code under the previous working name; it is not a pin for this release. Until a new release tag is published, pin installs to a reviewed commit SHA.
+
 Degraded mode: with no reachable LLM (`LLM_BASE_URL`, default `http://localhost:11434`), seven of the nine tools still return success with keyword-only patterns and empty name variants. That is the documented fallback, not a product defect. Local state and logs are written under `.elixis/` inside the plugin directory.
 
 ## Contributing

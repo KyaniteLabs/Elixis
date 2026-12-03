@@ -237,7 +237,7 @@ class TestGetRoutes(unittest.TestCase):
 
         mock_resp.assert_called_with(200)
         body = handler.wfile.getvalue().decode("utf-8")
-        self.assertIn("AI pattern-synthesis engine", body)
+        self.assertIn("AI pattern synthesis engine", body)
         mock_log.assert_called_with("GET", "/llms.txt", 200, ANY)
 
 
@@ -391,6 +391,41 @@ class TestPostValidation(unittest.TestCase):
             handler.do_POST()
 
         mock_stream.assert_called_once()
+
+    def test_translate_unavailable_has_same_http_status(self):
+        for path in ("/api/translate", "/api/translate/stream", "/api/translate-stream"):
+            with self.subTest(path=path), patch("elixis.translate.is_available", return_value=False), \
+                    patch("elixis.translate._load_from_cache", return_value=None):
+                handler = _make_handler("POST", path, body={"text": "Hello world", "target_lang": "es"})
+                handler._json_response = MagicMock()
+                handler.do_POST()
+                payload, status = handler._json_response.call_args.args
+                self.assertEqual(status, 503)
+                self.assertIn("unavailable", payload["error"].lower())
+
+    def test_admin_backup_restore_custom_data_directory(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+            "ELIXIS_DATA_DIR": str(Path(tmp) / "custom"),
+            "ELIXIS_BACKUP_DIR": str(Path(tmp) / "backups"),
+        }), patch("app.ADMIN_API_KEY", "test-key"):
+            data = Path(tmp) / "custom"
+            data.mkdir()
+            (data / "file.txt").write_text("original")
+            headers = {"Authorization": "Bearer test-key"}
+            create = _make_handler("POST", "/api/backups", body={}, headers=headers.copy())
+            create._json_response = MagicMock()
+            create.do_POST()
+            backup = create._json_response.call_args.args[0]
+            (data / "file.txt").write_text("changed")
+            restore = _make_handler("POST", "/api/backups/restore", body={"name": backup["name"], "force": True}, headers=headers.copy())
+            restore._json_response = MagicMock()
+            restore.do_POST()
+            result, status = restore._json_response.call_args.args
+            self.assertEqual(status, 200, result)
+            self.assertEqual((data / "file.txt").read_text(), "original")
 
 
 class TestCorsHeaders(unittest.TestCase):

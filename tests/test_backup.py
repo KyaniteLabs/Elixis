@@ -117,6 +117,34 @@ class TestBackup(unittest.TestCase):
         self.assertNotIn(".elixis/backups/elixis_backup_prior.tar.gz", names)
         self.assertFalse(any(name.startswith(".elixis/backups/") for name in names))
 
+    def test_restore_preserves_nested_backups(self):
+        import elixis.backup as backup
+        backup_dir = Path(self.data_dir) / "store" / "backups"
+        backup_dir.mkdir(parents=True)
+        backup.get_backup_dir = lambda: backup_dir
+        original = create_backup()
+        (Path(self.data_dir) / "store" / "stale.txt").write_text("stale")
+        (Path(self.data_dir) / "test.txt").write_text("changed")
+        restored = restore_backup(original["name"])
+        self.assertTrue(restored["success"], restored)
+        self.assertEqual((Path(self.data_dir) / "test.txt").read_text(), "test data")
+        self.assertFalse((Path(self.data_dir) / "store" / "stale.txt").exists())
+        self.assertTrue(Path(original["path"]).exists())
+        self.assertTrue((backup_dir / (restored["safety_backup"] + ".tar.gz")).exists())
+
+    def test_restore_legacy_custom_root(self):
+        import elixis.backup as backup
+        custom = Path(self.temp_dir) / "custom"
+        Path(self.data_dir).rename(custom)
+        self.data_dir = str(custom)
+        archive = Path(backup.BACKUP_DIR) / "elixis_backup_legacy.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(custom / "test.txt", arcname="custom/test.txt")
+        (custom / "test.txt").write_text("changed")
+        result = restore_backup("elixis_backup_legacy", force=True)
+        self.assertTrue(result["success"], result)
+        self.assertEqual((custom / "test.txt").read_text(), "test data")
+
     def test_get_backup_status(self):
         """Backup status returns correct info."""
         create_backup()

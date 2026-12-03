@@ -518,7 +518,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             result = translate_text(text, target_lang, source_lang)
 
-        status = 200 if result.get("success") else 500
+        status = 200 if result.get("success") else 503 if result.get("error") == "LLM inference unavailable" else 500
         self._json_response(result, status)
         self._log("POST", self.path, status, start, extra={
             "target_lang": target_lang,
@@ -580,12 +580,18 @@ class Handler(BaseHTTPRequestHandler):
             self._json_response({"error": "Server is shutting down"}, 503)
             return
         try:
+            events = translate_text_stream(text, target_lang, source_lang)
+            first = next(events, None)
+            if first and first.get("type") == "error" and first.get("error") == "LLM inference unavailable":
+                self._json_response({"success": False, "error": first["error"]}, 503)
+                return
             self._begin_sse_response()
 
+            from itertools import chain
             rid = self._request_id()
             deadline = time.time() + SSE_WRITE_TIMEOUT
             try:
-                for event in translate_text_stream(text, target_lang, source_lang):
+                for event in chain((first,) if first is not None else (), events):
                     if time.time() > deadline:
                         break
                     if isinstance(event, dict):

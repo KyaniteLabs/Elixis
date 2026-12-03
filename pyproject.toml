@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "elixis"
-version = "1.0.0"
+version = "1.1.0"
 description = "Local-first AI pattern synthesis engine for Source Corpus ingestion, Market Kit orchestration, identity, brand voice, design systems, and naming research."
 readme = "README.md"
 license = "Apache-2.0"
