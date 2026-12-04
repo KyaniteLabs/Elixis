@@ -620,12 +620,17 @@ class Handler(BaseHTTPRequestHandler):
         name = data.get("name", "")
         context = data.get("context", "")
         generate_variants = data.get("generate_variants", True)
+        source = data.get("source", "taxonomy")
 
         if not name:
             self._json_response({"error": "No name provided"}, 400)
             return
 
-        report = research_name(name, context, generate_variants)
+        if source not in ("general", "taxonomy"):
+            self._json_response({"error": "source must be 'general' or 'taxonomy'"}, 400)
+            return
+
+        report = research_name(name, context, generate_variants, source=source)
         self._json_response(report)
         self._log("POST", self.path, 200, start, extra={
             "name": name,

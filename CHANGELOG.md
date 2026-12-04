@@ -16,6 +16,8 @@ This project follows the intent of [Keep a Changelog](https://keepachangelog.com
 
 - Restore backups with a custom data directory and report unavailable translation models consistently as HTTP 503 before starting a stream.
 - Default MCP naming research to taxonomy, matching the CLI.
+- Name research now defaults to taxonomy variants on every surface: `POST /api/naming` accepts `source` and defaults to `taxonomy`, matching the CLI `name` command and the MCP `research_name` tool.
+- Code evidence now follows one shape across surfaces: a Market Kit includes it by default and a plain Source Corpus does not. The CLI `ingest --include-code` flag is tri-state (`--include-code` / `--no-include-code`) and follows that default when unset.
 
 - Streaming identity synthesis now finishes the game in the `resolution` phase and records the output, like the non-streaming path.
 - Calling `declare_themes()` again without new input on a game in progress is refused instead of keeping stale threads and duplicating tensions.

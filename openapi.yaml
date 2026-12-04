@@ -325,6 +325,15 @@ paths:
                 generate_variants:
                   type: boolean
                   default: true
+                source:
+                  type: string
+                  enum: [general, taxonomy]
+                  default: taxonomy
+                  description: |
+                    Variant source. `taxonomy` grounds variants in scientific
+                    nomenclature; `general` asks the model for freeform names.
+                    Defaults to `taxonomy`, matching the CLI `name` command and
+                    the MCP `research_name` tool.
       responses:
         "200":
           description: Name research report
@@ -648,7 +657,11 @@ components:
         include_code:
           type: boolean
           default: false
-          description: Include supporting code evidence
+          description: |
+            Include supporting code evidence. Defaults to `false` for a plain
+            Source Corpus and `true` for a Market Kit, matching the CLI
+            `ingest` command, the MCP `ingest_source` and `create_market_kit`
+            tools, and the library defaults.
         include_issues:
           type: boolean
           default: false
