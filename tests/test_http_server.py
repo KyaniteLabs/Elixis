@@ -310,6 +310,56 @@ class TestPostValidation(unittest.TestCase):
 
     @patch.object(Handler, '_json_response')
     @patch.object(Handler, '_log')
+    @patch("app.research_name", return_value={"source": "taxonomy", "variants": []})
+    def test_naming_defaults_to_taxonomy_source(self, mock_research, mock_log, mock_json):
+        """HTTP naming must default to taxonomy, like the CLI and MCP surfaces."""
+        handler = _make_handler("POST", "/api/naming", body={"name": "Elixis"})
+
+        with patch.object(Handler, 'do_POST', Handler.do_POST):
+            handler.do_POST()
+
+        self.assertEqual(mock_research.call_args.kwargs["source"], "taxonomy")
+
+    @patch.object(Handler, '_json_response')
+    @patch.object(Handler, '_log')
+    @patch("app.research_name", return_value={"source": "general", "variants": []})
+    def test_naming_accepts_explicit_general_source(self, mock_research, mock_log, mock_json):
+        handler = _make_handler("POST", "/api/naming", body={"name": "Elixis", "source": "general"})
+
+        with patch.object(Handler, 'do_POST', Handler.do_POST):
+            handler.do_POST()
+
+        self.assertEqual(mock_research.call_args.kwargs["source"], "general")
+
+    @patch.object(Handler, '_json_response')
+    @patch.object(Handler, '_log')
+    @patch("app.research_name", return_value={})
+    def test_naming_rejects_unknown_source(self, mock_research, mock_log, mock_json):
+        handler = _make_handler("POST", "/api/naming", body={"name": "Elixis", "source": "bogus"})
+
+        with patch.object(Handler, 'do_POST', Handler.do_POST):
+            handler.do_POST()
+
+        mock_research.assert_not_called()
+        data, status = mock_json.call_args[0]
+        self.assertEqual(status, 400)
+        self.assertIn("source", data["error"])
+
+    @patch.object(Handler, '_json_response')
+    @patch.object(Handler, '_log')
+    @patch("elixis.market.create_market_kit", return_value={"run_id": "kit", "market_kit": {"title": "Kit"}})
+    def test_market_kit_ingest_includes_code_by_default(self, mock_market, mock_log, mock_json):
+        """A Market Kit includes code evidence by default, on every surface."""
+        handler = _make_handler("POST", "/api/market-kit", body={"path": "."})
+
+        with patch.object(Handler, 'do_POST', Handler.do_POST):
+            handler.do_POST()
+
+        mock_market.assert_called_once()
+        self.assertTrue(mock_market.call_args.kwargs["include_code"])
+
+    @patch.object(Handler, '_json_response')
+    @patch.object(Handler, '_log')
     def test_ingest_requires_exactly_one_source_target(self, mock_log, mock_json):
         handler = _make_handler("POST", "/api/ingest", body={})
 

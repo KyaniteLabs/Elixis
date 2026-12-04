@@ -200,3 +200,39 @@ class TestMain:
         mock_market.assert_called_once()
         payload = json.loads(capsys.readouterr().out)
         assert payload["market_kit"]["title"] == "Kit"
+
+    @patch("elixis.market.create_market_kit", return_value={"run_id": "kit"})
+    def test_ingest_kit_includes_code_by_default(self, mock_market, capsys):
+        """A Market Kit includes code evidence by default, like the library and MCP."""
+        from elixis.__main__ import main
+
+        main(["ingest", "--path", ".", "--kit"])
+
+        assert mock_market.call_args.kwargs["include_code"] is True
+
+    @patch("elixis.ingest.ingest_source", return_value={"run_id": "abc"})
+    def test_ingest_without_kit_excludes_code_by_default(self, mock_ingest, capsys):
+        """A plain Source Corpus does not include code evidence by default."""
+        from elixis.__main__ import main
+
+        main(["ingest", "--path", "."])
+
+        assert mock_ingest.call_args.kwargs["include_code"] is False
+
+    @patch("elixis.market.create_market_kit", return_value={"run_id": "kit"})
+    def test_ingest_kit_no_include_code_overrides_default(self, mock_market, capsys):
+        """--no-include-code opts out of the Market Kit default."""
+        from elixis.__main__ import main
+
+        main(["ingest", "--path", ".", "--kit", "--no-include-code"])
+
+        assert mock_market.call_args.kwargs["include_code"] is False
+
+    @patch("elixis.ingest.ingest_source", return_value={"run_id": "abc"})
+    def test_ingest_include_code_is_explicit(self, mock_ingest, capsys):
+        """--include-code stays explicit on a plain Source Corpus."""
+        from elixis.__main__ import main
+
+        main(["ingest", "--path", ".", "--include-code"])
+
+        assert mock_ingest.call_args.kwargs["include_code"] is True

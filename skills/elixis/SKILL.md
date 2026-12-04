@@ -35,7 +35,8 @@ Use Elixis when an agent needs to turn scattered reference material, a GitHub re
    - Market Kit for bundled naming, positioning, brand, messaging, design, and evidence.
 3. For repository or folder work, run ingestion first and keep the distinction between Source Target, Source Corpus, Corpus Signal, and Artifact.
 4. Request Artifact Tiers only when needed. Use `markdown`, `html`, `css`, or `market-page` intentionally instead of assuming all artifacts should be rendered.
-5. Preserve provenance and review sensitive-candidate behavior before using outputs in public strategy or launch material.
+5. Read defaults from the surface you call, and expect the same values across surfaces: naming research defaults to `taxonomy` variants (pass `source: general` for freeform), and code evidence is included by default for a Market Kit but not for a plain Source Corpus.
+6. Preserve provenance and review sensitive-candidate behavior before using outputs in public strategy or launch material.
 
 ## CLI Examples
 

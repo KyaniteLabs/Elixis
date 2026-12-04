@@ -61,7 +61,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--kit", action="store_true", help="include Market Kit orchestration")
     ingest.add_argument("--json", action="store_true", default=True, help=argparse.SUPPRESS)
     ingest.add_argument("--artifact", action="append", default=[], help="render artifact tier: markdown, html, css, or market-page")
-    ingest.add_argument("--include-code", action="store_true", help="include supporting code evidence")
+    ingest.add_argument("--include-code", action=argparse.BooleanOptionalAction, default=None, help="include supporting code evidence (default: on for --kit, off otherwise)")
     ingest.add_argument("--include-issues", action="store_true", help="include GitHub issue evidence")
     ingest.add_argument("--include-prs", action="store_true", help="include GitHub pull request evidence")
     ingest.add_argument("--include-commits", action="store_true", help="include GitHub commit trajectory evidence")
@@ -179,6 +179,12 @@ def _cmd_name(args: argparse.Namespace) -> int:
 
 
 def _cmd_ingest(args: argparse.Namespace) -> int:
+    # --include-code is tri-state: unset means "follow the surface default",
+    # which is on for a Market Kit and off for a plain Source Corpus.
+    include_code = args.include_code
+    if include_code is None:
+        include_code = bool(args.kit)
+
     if args.kit:
         from .market import create_market_kit
 
@@ -186,7 +192,7 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
             github=args.github,
             path=args.path,
             artifacts=args.artifact,
-            include_code=args.include_code,
+            include_code=include_code,
             include_issues=args.include_issues,
             include_prs=args.include_prs,
             include_commits=args.include_commits,
@@ -202,7 +208,7 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
             github=args.github,
             path=args.path,
             artifacts=args.artifact,
-            include_code=args.include_code,
+            include_code=include_code,
             include_issues=args.include_issues,
             include_prs=args.include_prs,
             include_commits=args.include_commits,

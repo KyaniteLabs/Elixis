@@ -166,7 +166,7 @@ _TOOLS = [
             "properties": {
                 "github": {"type": "string", "description": "GitHub repository URL to ingest."},
                 "path": {"type": "string", "description": "Local folder path to ingest."},
-                "include_code": {"type": "boolean", "description": "Include supporting code evidence. Default: false."},
+                "include_code": {"type": "boolean", "description": "Include supporting code evidence. Default: false for a Source Corpus, true for a Market Kit."},
                 "include_issues": {"type": "boolean", "description": "Include GitHub issue evidence. Default: false."},
                 "include_prs": {"type": "boolean", "description": "Include GitHub pull request evidence. Default: false."},
                 "include_commits": {"type": "boolean", "description": "Include GitHub commit trajectory evidence. Default: false."},
@@ -186,7 +186,7 @@ _TOOLS = [
                 "github": {"type": "string", "description": "GitHub repository URL to ingest."},
                 "path": {"type": "string", "description": "Local folder path to ingest."},
                 "artifacts": {"type": "array", "items": {"type": "string"}, "description": "Artifact tiers: markdown, html, css, market-page."},
-                "include_code": {"type": "boolean", "description": "Include supporting code evidence. Default: true."},
+                "include_code": {"type": "boolean", "description": "Include supporting code evidence. Default: true for a Market Kit, false for a Source Corpus."},
                 "include_issues": {"type": "boolean", "description": "Include GitHub issue evidence. Default: false."},
                 "include_prs": {"type": "boolean", "description": "Include GitHub pull request evidence. Default: false."},
                 "include_commits": {"type": "boolean", "description": "Include GitHub commit trajectory evidence. Default: false."},
