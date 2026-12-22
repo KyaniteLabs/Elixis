@@ -1,0 +1,342 @@
+"""`elixis configure`: asked once with defaults, written to .env, key never shown."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from elixis import __main__ as cli
+from elixis import configure
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SECRET = "sk-secret-VALUE-123"
+
+
+def _run_cli(argv, stdin=""):
+    """Run the CLI in-process with `stdin` as its input; returns exit, stdout, stderr."""
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.object(sys, "stdin", io.StringIO(stdin)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(argv)
+    return code, out.getvalue(), err.getvalue()
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def _values(path):
+    return configure.read_env(path)
+
+
+@contextlib.contextmanager
+def _no_model_env():
+    """Remove every model variable, as on a machine that never configured one."""
+    saved = {key: os.environ.pop(key) for key in configure._MODEL_ENV_KEYS if key in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(saved)
+
+
+class _InTempDirectory(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        previous = os.getcwd()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, previous)
+        self.env_path = os.path.realpath(os.path.join(self.tmp, ".env"))
+
+    def assert_written_llm_keys(self, **expected):
+        values = _values(self.env_path)
+        for key, value in expected.items():
+            self.assertEqual(values.get(key), value, f"{key} in {self.env_path}")
+        for key in configure.MANAGED_KEYS:
+            if key not in expected:
+                self.assertNotIn(key, values, f"{key} should not be written")
+
+
+class AskedOnce(_InTempDirectory):
+    def test_four_questions_with_defaults_and_a_private_file(self):
+        code, out, err = _run_cli(["configure"], stdin="\n\n\n\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(_mode(self.env_path), 0o600)
+        self.assert_written_llm_keys(
+            LLM_PROVIDER="ollama",
+            LLM_BASE_URL="http://localhost:11434",
+            LLM_MODEL="gemma-4b",
+        )
+        prompts = [
+            "LLM provider? [ollama / openai-compatible / anthropic / none, default: ollama]:",
+            "Base URL [default: http://localhost:11434]:",
+            "Model [default: gemma-4b]:",
+            "API key [default: none; hidden input]",
+        ]
+        positions = [err.index(prompt) for prompt in prompts]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(err.count("LLM provider?"), 1)
+        self.assertEqual(err.count("API key"), 1)
+        self.assertIn(f"wrote {self.env_path} (mode 0600): LLM_PROVIDER=ollama LLM_BASE_URL=http://localhost:11434 LLM_MODEL=gemma-4b", out)
+        self.assertIn("next: elixis serve", out)
+
+    def test_typed_answers_are_written_in_order(self):
+        code, out, _ = _run_cli(["configure"], stdin="anthropic\nhttps://example.invalid/v1\nclaude-test\n" + SECRET + "\n")
+        self.assertEqual(code, 0)
+        self.assert_written_llm_keys(
+            LLM_PROVIDER="anthropic",
+            LLM_BASE_URL="https://example.invalid/v1",
+            LLM_MODEL="claude-test",
+            LLM_API_KEY=SECRET,
+        )
+        self.assertIn("LLM_API_KEY=***", out)
+
+    def test_the_key_is_written_but_never_echoed(self):
+        code, out, err = _run_cli(["configure"], stdin="openai\n\n\n" + SECRET + "\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(_values(self.env_path)["LLM_API_KEY"], SECRET)
+        self.assertNotIn(SECRET, out)
+        self.assertNotIn(SECRET, err)
+
+    def test_invalid_provider_is_asked_again_and_eof_takes_defaults(self):
+        code, _, err = _run_cli(["configure"], stdin="bogus\nopenai\n\n\n\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(err.count("not a valid answer"), 1)
+        self.assertEqual(_values(self.env_path)["LLM_PROVIDER"], "openai")
+        self.assertEqual(_values(self.env_path)["LLM_BASE_URL"], configure.PROVIDER_DEFAULTS["openai-compatible"]["LLM_BASE_URL"])
+
+        fresh = os.path.join(self.tmp, "fresh.env")
+        code, _, _ = _run_cli(["configure", "--env", fresh], stdin="")
+        self.assertEqual(code, 0)
+        self.assertEqual(_values(fresh)["LLM_PROVIDER"], "ollama")
+
+    def test_unrelated_keys_and_comments_stay_byte_for_byte(self):
+        with open(self.env_path, "w", encoding="utf-8") as fh:
+            fh.write(
+                "# deployment\n"
+                "ADMIN_API_KEY=*** stays\n"
+                "LLM_PROVIDER=openai\n"
+                "LLM_MODEL=old-model\n"
+                "CORS_ORIGINS=http://localhost:3000\n"
+            )
+        code, _, _ = _run_cli(["configure"], stdin="ollama\n\n\n\n")
+        self.assertEqual(code, 0)
+        lines = _read(self.env_path).splitlines()
+        self.assertEqual(lines[0], "# deployment")
+        self.assertEqual(lines[1], "ADMIN_API_KEY=*** stays")
+        self.assertEqual(lines[2], "LLM_PROVIDER=ollama")
+        self.assertEqual(lines[3], "LLM_MODEL=gemma-4b")
+        self.assertEqual(lines[4], "CORS_ORIGINS=http://localhost:3000")
+        self.assertEqual(lines[5], "LLM_BASE_URL=http://localhost:11434")
+        self.assertNotIn("LLM_MODEL=old-model", lines)
+        self.assertEqual(_mode(self.env_path), 0o600)
+
+    def test_enter_keeps_the_key_already_in_the_file(self):
+        with open(self.env_path, "w", encoding="utf-8") as fh:
+            fh.write("LLM_PROVIDER=anthropic\nLLM_MODEL=claude-test\nLLM_API_KEY=sk-keep-me\n")
+        code, _, err = _run_cli(["configure"], stdin="\n\n\n\n")
+        self.assertEqual(code, 0)
+        self.assertIn("default: anthropic]:", err)
+        self.assertIn("Model [default: claude-test]:", err)
+        self.assertIn("API key [default: keep current; hidden input]", err)
+        self.assert_written_llm_keys(
+            LLM_PROVIDER="anthropic",
+            LLM_MODEL="claude-test",
+            LLM_BASE_URL="https://api.anthropic.com",
+            LLM_API_KEY="sk-keep-me",
+        )
+
+    def test_none_drops_the_other_model_keys(self):
+        with open(self.env_path, "w", encoding="utf-8") as fh:
+            fh.write("LLM_PROVIDER=ollama\nLLM_MODEL=old-model\nLLM_API_KEY=sk-gone\nKEEP_ME=yes\n")
+        code, out, _ = _run_cli(["configure"], stdin="none\n")
+        self.assertEqual(code, 0)
+        self.assert_written_llm_keys(LLM_PROVIDER="none")
+        self.assertIn("KEEP_ME=yes", _read(self.env_path))
+        self.assertNotIn("next:", out)
+
+    def test_values_with_spaces_are_quoted_for_the_loader(self):
+        code, _, _ = _run_cli(["configure"], stdin="\n\na model with spaces\n\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(_values(self.env_path)["LLM_MODEL"], "a model with spaces")
+
+
+class FlagsForm(_InTempDirectory):
+    def test_provider_with_overrides(self):
+        code, out, _ = _run_cli(["configure", "--provider", "openai", "--base-url", "http://127.0.0.1:8085/v1", "--model", "local-model"])
+        self.assertEqual(code, 0)
+        self.assert_written_llm_keys(
+            LLM_PROVIDER="openai",
+            LLM_BASE_URL="http://127.0.0.1:8085/v1",
+            LLM_MODEL="local-model",
+        )
+        self.assertEqual(_mode(self.env_path), 0o600)
+
+    def test_api_key_comes_from_the_environment_only(self):
+        with mock.patch.dict(os.environ, {"MY_ELIxis_KEY": SECRET}):
+            code, out, err = _run_cli(["configure", "--provider", "anthropic", "--api-key-env", "MY_ELIxis_KEY"])
+        self.assertEqual(code, 0)
+        self.assertEqual(_values(self.env_path)["LLM_API_KEY"], SECRET)
+        self.assertNotIn(SECRET, out + err)
+        self.assertNotIn("--api-key ", _parser_help())
+
+    def test_api_key_env_that_is_unset_is_refused(self):
+        env = {k: v for k, v in os.environ.items() if k != "NOT_SET_KEY"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            code, _, err = _run_cli(["configure", "--provider", "anthropic", "--api-key-env", "NOT_SET_KEY"])
+        self.assertEqual(code, 2)
+        self.assertIn("environment variable NOT_SET_KEY is not set", err)
+        self.assertFalse(os.path.exists(self.env_path))
+
+    def test_the_other_flags_need_a_provider(self):
+        for argv in (["--base-url", "http://x"], ["--model", "m"], ["--api-key-env", "K"]):
+            with self.subTest(argv=argv):
+                code, _, err = _run_cli(["configure", *argv])
+                self.assertEqual(code, 2)
+                self.assertIn("go with --provider", err)
+        self.assertFalse(os.path.exists(self.env_path))
+
+    def test_bad_url_and_name_are_refused(self):
+        code, _, err = _run_cli(["configure", "--provider", "ollama", "--base-url", "localhost:11434"])
+        self.assertEqual(code, 2)
+        self.assertIn("--base-url must be an http(s) URL", err)
+        code, _, err = _run_cli(["configure", "--provider", "ollama", "--api-key-env", "not a name"])
+        self.assertEqual(code, 2)
+        self.assertIn("environment variable name", err)
+        self.assertFalse(os.path.exists(self.env_path))
+
+    def test_env_names_the_file(self):
+        target = os.path.join(self.tmp, "config", "elixis.env")
+        os.mkdir(os.path.dirname(target))
+        code, out, _ = _run_cli(["configure", "--provider", "none", "--env", target])
+        self.assertEqual(code, 0)
+        self.assertEqual(_mode(target), 0o600)
+        self.assertEqual(_values(target), {"LLM_PROVIDER": "none"})
+        self.assertIn(f"wrote {target}", out)
+
+    def test_none_keeps_unrelated_keys(self):
+        with open(self.env_path, "w", encoding="utf-8") as fh:
+            fh.write("LLM_MODEL=old-model\nADMIN_API_KEY=*** flags\n")
+        code, _, _ = _run_cli(["configure", "--provider", "none"])
+        self.assertEqual(code, 0)
+        text = _read(self.env_path)
+        self.assertEqual(text, "ADMIN_API_KEY=*** flags\nLLM_PROVIDER=none\n")
+
+
+class ModelConfigured(unittest.TestCase):
+    def test_explicit_none_and_nothing_set_are_unconfigured(self):
+        with _no_model_env():
+            self.assertFalse(configure.model_configured())
+        with _no_model_env(), mock.patch.dict(os.environ, {"LLM_PROVIDER": "none"}):
+            self.assertFalse(configure.model_configured())
+
+    def test_any_model_variable_counts_as_configured(self):
+        for key in ("LLM_PROVIDER", "LLM_BASE_URL", "LLM_MODEL", "ANTHROPIC_API_KEY", "ZAI_API_KEY"):
+            with self.subTest(key=key), _no_model_env(), mock.patch.dict(os.environ, {key: "something"}):
+                self.assertTrue(configure.model_configured())
+
+    def test_run_prints_the_line_and_keeps_going(self):
+        out = io.StringIO()
+        with _no_model_env(), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = cli.main(["run", "--text", "I am Ada, a weaver of patterns and bridges.", "--json"])
+        self.assertEqual(code, 0)
+        self.assertIn(configure.NO_MODEL_LINE, err.getvalue())
+        self.assertIn('"output"', out.getvalue())
+
+    def test_serve_prints_the_line_before_starting(self):
+        with _no_model_env(), mock.patch.object(cli, "_run_server", return_value=0) as serve, contextlib.redirect_stderr(io.StringIO()) as err:
+            code = cli.main(["serve"])
+        self.assertEqual(code, 0)
+        serve.assert_called_once_with(3110)
+        self.assertEqual(err.getvalue(), configure.NO_MODEL_LINE + "\n")
+
+    def test_configured_serve_and_run_say_nothing(self):
+        with mock.patch.object(cli, "_run_server", return_value=0), contextlib.redirect_stderr(io.StringIO()) as err:
+            cli.main(["serve"])
+        self.assertEqual(err.getvalue(), "")
+
+    def test_serve_without_the_checkout_names_the_way_out(self):
+        # The HTTP server is app.py at the repository root, not part of the wheel.
+        err = io.StringIO()
+        with mock.patch.dict(sys.modules, {"app": None}), contextlib.redirect_stderr(err):
+            code = cli._run_server(3110)
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err.getvalue(),
+            "elixis serve runs from a repository checkout (app.py is not in the installed package): "
+            "cd into the checkout and run `python app.py` or `python -m elixis serve`\n",
+        )
+
+
+class DotenvFromWorkingDirectory(unittest.TestCase):
+    """The loader runs at import, so these run a fresh process in a chosen directory."""
+
+    def _fresh_process_env(self, tmp, extra=None):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("LLM_")}
+        env.update(extra or {})
+        env["PYTHONPATH"] = REPO_ROOT
+        return env
+
+    def test_working_directory_env_is_loaded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, ".env"), "w", encoding="utf-8") as fh:
+                fh.write('LLM_MODEL="cwd-model"\nADMIN_API_KEY=*** cwd\n')
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import json, os, elixis; "
+                    "print(json.dumps([os.environ.get('LLM_MODEL'), os.environ.get('ADMIN_API_KEY'), elixis.dotenv_paths()[0]]))",
+                ],
+                cwd=tmp,
+                env=self._fresh_process_env(tmp),
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        model, admin, first = json.loads(proc.stdout)
+        self.assertEqual(model, "cwd-model")
+        self.assertEqual(admin, "*** cwd")
+        self.assertEqual(first, os.path.join(tmp, ".env"))
+
+    def test_environment_wins_over_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, ".env"), "w", encoding="utf-8") as fh:
+                fh.write("LLM_MODEL=cwd-model\n")
+            proc = subprocess.run(
+                [sys.executable, "-c", "import os, elixis; print(os.environ.get('LLM_MODEL'))"],
+                cwd=tmp,
+                env=self._fresh_process_env(tmp, {"LLM_MODEL": "env-model"}),
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "env-model")
+
+
+def _parser_help():
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        try:
+            cli.main(["configure", "--help"])
+        except SystemExit:
+            pass
+    return out.getvalue()
+
+
+if __name__ == "__main__":
+    unittest.main()

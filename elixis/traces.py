@@ -13,6 +13,7 @@ Structure:
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from datetime import datetime, timezone
@@ -144,6 +145,9 @@ def save_run(
         "output_preview": soulmd[:300],
         "soulmd_length": len(soulmd),
         "soulmd_preview": soulmd[:300],
+        # The whole identity text, kept so `elixis install-soul --run` can
+        # install it later. Left out of diagnostics (see get_recent_runs).
+        "soulmd": soulmd,
         "top_patterns": [
             {"name": p["name"], "probability": p.get("probability", 0)}
             for p in graph.get("patterns", [])[:3]
@@ -222,7 +226,7 @@ def get_recent_traces(limit=20):
 
 
 def get_recent_runs(limit=20):
-    """Load recent pipeline runs, newest first."""
+    """Load recent pipeline runs, newest first, without the stored identity text."""
     _ensure_dirs()
     runs = []
     try:
@@ -230,10 +234,48 @@ def get_recent_runs(limit=20):
         for fname in files:
             if fname.endswith(".json"):
                 with open(os.path.join(_RUNS_DIR, fname)) as f:
-                    runs.append(json.load(f))
+                    entry = json.load(f)
+                entry.pop("soulmd", None)
+                runs.append(entry)
     except (OSError, json.JSONDecodeError) as exc:
         logger.warning("Failed to load recent runs: %s", exc)
     return runs
+
+
+# A run id is the file name save_run writes, without the extension.
+_RUN_ID = re.compile(r"^\d{8}_\d{6}_\d{6}$")
+
+
+def _check_run_id(run_id):
+    if not isinstance(run_id, str) or not _RUN_ID.match(run_id):
+        raise ValueError(f"run id must look like 20261205_010449_012345, got {run_id!r}")
+
+
+def load_run(run_id):
+    """One stored pipeline run by its id, or None when there is none.
+
+    The id is a file name, so only the exact shape save_run writes is read.
+    Unlike save_run this never creates the runs directory.
+    """
+    _check_run_id(run_id)
+    try:
+        with open(os.path.join(_RUNS_DIR, f"{run_id}.json")) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning("Failed to load pipeline run %s: %s", run_id, exc)
+        return None
+
+
+def list_run_ids(limit=100):
+    """Stored run ids, newest first."""
+    try:
+        names = sorted(os.listdir(_RUNS_DIR), reverse=True)
+    except OSError:
+        return []
+    ids = [name[:-5] for name in names if name.endswith(".json")]
+    return [run_id for run_id in ids if _RUN_ID.match(run_id)][:limit]
 
 
 def get_recent_requests(limit=50):
