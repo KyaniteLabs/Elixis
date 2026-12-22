@@ -76,12 +76,17 @@ openapi.yaml            HTTP API contract
 
 ## Quick start
 
+Open the hosted page first: https://kyanitelabs.github.io/Elixis/
+
+To use the command line on your own machine, install it once, answer four questions once, and write the identity where your agent reads it:
+
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python app.py
+uv tool install git+https://github.com/KyaniteLabs/Elixis.git   # or: pipx install git+https://github.com/KyaniteLabs/Elixis.git
+elixis configure                                                   # asks once; each answer has a default; writes .env here
+elixis install-soul --agent openclaw --text "who you are, what you make"   # writes ~/.openclaw/workspace/SOUL.md
 ```
+
+`elixis configure` writes `.env` in the current directory, so run the other commands from there. The browser UI at http://localhost:3110 runs from a checkout (`python app.py`); see [Development](#development).
 
 ## Operator surfaces
 
@@ -98,6 +103,8 @@ Useful CLI commands:
 ```bash
 python -m elixis --version
 python -m elixis serve --port 3110
+python -m elixis configure
+python -m elixis install-soul --agent openclaw --file references.txt
 python -m elixis run --file references.txt --lens design --json
 python -m elixis extract --text "Athena, Batman, Miyamoto Musashi"
 python -m elixis patterns --stdin < references.txt
@@ -108,11 +115,13 @@ python -m elixis corpus inspect <run_id>
 python -m elixis mcp
 ```
 
-These run offline with no model configured. CI runs this block from the repository's virtualenv on every change, and each `# expect:` line must appear in the output:
+These run offline with no model configured. Run this block from the repository's virtualenv or the installed wheel; each `# expect:` line must appear in the output of the command above it:
 
 ```bash readme-test
 python -m elixis --version
 # expect: elixis
+python -m elixis install-soul --help
+# expect: install-soul
 python -m elixis extract --text "Miyamoto Musashi"
 # expect: "canonical": "Miyamoto Musashi"
 ```
@@ -127,11 +136,15 @@ HTML/CSS are optional artifact tiers for high-quality human review. They are gen
 
 ## Configuration
 
-Copy the example environment file and set provider/runtime values as needed:
+`elixis configure` asks four questions once — provider, base URL, model, API key — each with a default (Enter takes it), and writes `.env` in the current directory with mode `0600`. It touches only the `LLM_*` keys and leaves every other line of an existing `.env` alone. The key is typed hidden and never appears in argv or output; in scripts pass the answers as flags and the key arrives through an environment variable:
 
 ```bash
-cp .env.example .env
+elixis configure
+# or, with no questions:
+elixis configure --provider openai-compatible --base-url http://127.0.0.1:8085/v1 --model local-model --api-key-env LLM_KEY
 ```
+
+Answer `none` when there is no model yet: `serve`, `run` and `install-soul` then say `No model configured. Run: elixis configure`; `serve` and `run` carry on as before (the engine falls back to its heuristics when no model answers), and `install-soul --text` / `--file` stops.
 
 For GLM 5.1 cloud inference, use the OpenAI-compatible provider shape:
 
@@ -144,9 +157,21 @@ ZAI_API_KEY=...
 
 ## Development
 
+From a checkout the command runs without installing it; the venv route is for contributors:
+
 ```bash
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
-python -m unittest discover tests/ -v
+python -m elixis configure
+python -m elixis serve        # or: python app.py
+```
+
+Run the tests and the lint CI runs:
+
+```bash
+python -m pytest             # or: python -m unittest discover tests/ -v
+ruff check --isolated --select E4,E7,E9,F app.py elixis scripts tests
 ```
 
 ## Best for
@@ -162,12 +187,14 @@ python -m unittest discover tests/ -v
 
 | System | How |
 |--------|-----|
-| [OpenClaw](https://github.com/openclaw/openclaw) | Drop SOUL.md into `~/.openclaw/workspace/` |
+| [OpenClaw](https://github.com/openclaw/openclaw) | `elixis install-soul --agent openclaw` writes `~/.openclaw/workspace/SOUL.md` |
 | [SoulClaw](https://github.com/clawsouls/soulclaw) | Native Soul Spec v0.5 support |
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | Paste into `~/.claude/CLAUDE.md` |
-| [Cursor](https://cursor.sh/) | Paste into `.cursorrules` |
-| [Windsurf](https://codeium.com/windsurf) | Paste into `.windsurfrules` |
-| Any LLM | Prepend SOUL.md to system prompt |
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | `elixis install-soul --agent claude-code` writes `~/.claude/elixis-SOUL.md` and adds one `@~/.claude/elixis-SOUL.md` import line to `~/.claude/CLAUDE.md` |
+| [Cursor](https://cursor.sh/) | `elixis install-soul --agent cursor` manages one marked block in `.cursorrules` |
+| [Windsurf](https://codeium.com/windsurf) | `elixis install-soul --agent windsurf` manages one marked block in `.windsurfrules` |
+| Any LLM | `elixis install-soul --path <file>` writes the whole file; prepend it to the system prompt |
+
+`install-soul` takes the identity from a stored run (`--run <id>`, or `--run latest`; the server stores every run) or synthesizes one now (`--text "…"` / `--file refs.txt`), asks once for the agent when `--agent` is omitted, backs up an existing file as `<file>.elixis-backup-<stamp>` before the first write, and with `--dry-run` prints the diff and writes nothing. A second run changes nothing.
 
 ## FAQ
 
@@ -175,7 +202,7 @@ python -m unittest discover tests/ -v
 Elixis is a local-first AI pattern synthesis engine. It turns raw reference material into a pattern graph and resolves that graph through lenses for identity, brand voice, design systems, naming research, and lens-specific outputs.
 
 **How do I create an output?**
-Start the server with `python app.py`, open `http://localhost:3110`, enter references and influences, choose a lens, and run the synthesis. The identity lens generates SOUL.md; the brand and design lenses generate different documents from the same graph.
+Start the server with `elixis serve` (from a checkout: `python -m elixis serve`), open `http://localhost:3110`, enter references and influences, choose a lens, and run the synthesis. The identity lens generates SOUL.md; the brand and design lenses generate different documents from the same graph.
 
 **What LLM providers does Elixis support?**
 Elixis works with local LLMs via Ollama, OpenAI-compatible APIs, and Anthropic's Messages API. It falls back to template-based synthesis when no LLM is available.
