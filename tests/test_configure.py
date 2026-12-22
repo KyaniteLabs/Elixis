@@ -159,19 +159,46 @@ class AskedOnce(_InTempDirectory):
             LLM_API_KEY="sk-keep-me",
         )
 
-    def test_none_drops_the_other_model_keys(self):
+    def test_none_keeps_the_model_keys_it_does_not_ask_about(self):
+        # Choosing `none` asks one question; it does not ask to delete the key,
+        # so the lines it does not write stay exactly as they were (SE07-F090).
+        before = "LLM_PROVIDER=ollama\nLLM_MODEL=old-model\nLLM_API_KEY=sk-kept\nKEEP_ME=yes\n"
         with open(self.env_path, "w", encoding="utf-8") as fh:
-            fh.write("LLM_PROVIDER=ollama\nLLM_MODEL=old-model\nLLM_API_KEY=sk-gone\nKEEP_ME=yes\n")
+            fh.write(before)
         code, out, _ = _run_cli(["configure"], stdin="none\n")
         self.assertEqual(code, 0)
-        self.assert_written_llm_keys(LLM_PROVIDER="none")
-        self.assertIn("KEEP_ME=yes", _read(self.env_path))
+        self.assertEqual(
+            _read(self.env_path),
+            "LLM_PROVIDER=none\nLLM_MODEL=old-model\nLLM_API_KEY=sk-kept\nKEEP_ME=yes\n",
+        )
+        self.assertIn("kept as written (not asked): LLM_MODEL LLM_API_KEY", out)
+        self.assertNotIn("sk-kept", out)
         self.assertNotIn("next:", out)
 
     def test_values_with_spaces_are_quoted_for_the_loader(self):
         code, _, _ = _run_cli(["configure"], stdin="\n\na model with spaces\n\n")
         self.assertEqual(code, 0)
         self.assertEqual(_values(self.env_path)["LLM_MODEL"], "a model with spaces")
+
+    def test_managed_keys_no_question_covers_stay_as_written(self):
+        with open(self.env_path, "w", encoding="utf-8") as fh:
+            fh.write(
+                "LLM_PROVIDER=anthropic\nLLM_CLASSIFY_MODEL=old-classifier\n"
+                "LLM_FALLBACK_URL=http://127.0.0.1:8086/v1\nLLM_MODEL=old-model\n"
+            )
+        code, out, _ = _run_cli(["configure"], stdin="ollama\n\n\n\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            _read(self.env_path).splitlines(),
+            [
+                "LLM_PROVIDER=ollama",
+                "LLM_CLASSIFY_MODEL=old-classifier",
+                "LLM_FALLBACK_URL=http://127.0.0.1:8086/v1",
+                "LLM_MODEL=gemma-4b",
+                "LLM_BASE_URL=http://localhost:11434",
+            ],
+        )
+        self.assertIn("kept as written (not asked): LLM_FALLBACK_URL LLM_CLASSIFY_MODEL", out)
 
 
 class FlagsForm(_InTempDirectory):
@@ -232,8 +259,68 @@ class FlagsForm(_InTempDirectory):
             fh.write("LLM_MODEL=old-model\nADMIN_API_KEY=*** flags\n")
         code, _, _ = _run_cli(["configure", "--provider", "none"])
         self.assertEqual(code, 0)
-        text = _read(self.env_path)
-        self.assertEqual(text, "ADMIN_API_KEY=*** flags\nLLM_PROVIDER=none\n")
+        self.assertEqual(_read(self.env_path), "LLM_MODEL=old-model\nADMIN_API_KEY=*** flags\nLLM_PROVIDER=none\n")
+
+    def test_managed_keys_no_flag_covers_stay_as_written(self):
+        # No flag writes LLM_FALLBACK_URL or LLM_CLASSIFY_MODEL; configure must
+        # not remove what it never asked about (SE07-F090, flags path).
+        with open(self.env_path, "w", encoding="utf-8") as fh:
+            fh.write(
+                "LLM_PROVIDER=openai\nLLM_MODEL=old-model\n"
+                "LLM_FALLBACK_URL=http://127.0.0.1:8086/v1\n"
+                'LLM_CLASSIFY_MODEL="qwen classify"\n'
+                "ADMIN_API_KEY=*** flags\n"
+            )
+        code, out, _ = _run_cli(["configure", "--provider", "ollama", "--model", "gemma-4b"])
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            _read(self.env_path).splitlines(),
+            [
+                "LLM_PROVIDER=ollama",
+                "LLM_MODEL=gemma-4b",
+                "LLM_FALLBACK_URL=http://127.0.0.1:8086/v1",
+                'LLM_CLASSIFY_MODEL="qwen classify"',
+                "ADMIN_API_KEY=*** flags",
+                "LLM_BASE_URL=http://localhost:11434",
+            ],
+        )
+        self.assertIn("kept as written (not asked): LLM_FALLBACK_URL LLM_CLASSIFY_MODEL", out)
+
+
+class BackupBeforeRewrite(_InTempDirectory):
+    def _backups(self):
+        return sorted(name for name in os.listdir(self.tmp) if name.startswith(".env.elixis-backup-"))
+
+    def test_existing_file_is_copied_privately_before_the_first_rewrite(self):
+        before = "LLM_MODEL=old-model\nADMIN_API_KEY=*** flags\n"
+        with open(self.env_path, "w", encoding="utf-8") as fh:
+            fh.write(before)
+        os.chmod(self.env_path, 0o644)  # a world-readable file must not make a world-readable copy
+        code, out, _ = _run_cli(["configure", "--provider", "ollama"])
+        self.assertEqual(code, 0)
+        names = self._backups()
+        self.assertEqual(len(names), 1, os.listdir(self.tmp))
+        self.assertRegex(names[0], r"^\.env\.elixis-backup-\d{8}-\d{6}$")
+        backup = os.path.join(self.tmp, names[0])
+        self.assertEqual(_read(backup), before)
+        self.assertEqual(_mode(backup), 0o600)
+        self.assertEqual(_mode(self.env_path), 0o600)
+        self.assertIn(f"backup: {backup}", out)
+
+    def test_a_new_file_or_an_unchanged_one_gets_no_backup(self):
+        code, out, _ = _run_cli(["configure", "--provider", "ollama"])
+        self.assertEqual(code, 0)
+        first = _read(self.env_path)
+        self.assertNotIn("backup:", out)
+        code, out, _ = _run_cli(["configure", "--provider", "ollama"])  # same answers, same bytes
+        self.assertEqual(code, 0)
+        self.assertEqual(_read(self.env_path), first)
+        self.assertNotIn("backup:", out)
+        self.assertEqual(self._backups(), [])
+        code, out, _ = _run_cli(["configure", "--provider", "openai"])  # a real change
+        self.assertEqual(code, 0)
+        self.assertIn("backup:", out)
+        self.assertEqual(len(self._backups()), 1)
 
 
 class ModelConfigured(unittest.TestCase):
