@@ -26,7 +26,9 @@ Supporting modules:
 - `elixis/traces.py` — Run trace capture with automatic rotation
 - `elixis/backup.py` — Backup and restore with path traversal protection
 - `elixis/llm.py` — LLM interface supporting Ollama, OpenAI-compatible APIs, and Anthropic Messages API
-- `elixis/__main__.py` — Operator CLI for serve, run, extract, patterns, name, ingest, corpus, and mcp commands
+- `elixis/__main__.py` — Operator CLI for serve, run, extract, patterns, name, ingest, corpus, configure, install-soul, and mcp commands
+- `elixis/configure.py` — `elixis configure`: the four model questions asked once, written to `.env`
+- `elixis/install_soul.py` — `elixis install-soul`: writes a synthesized identity where an agent reads it
 - `elixis/mcp_server.py` — MCP stdio adapter over the same engine, including Source Corpus and Market Kit tools
 
 ## Operator Surfaces
@@ -34,6 +36,7 @@ Supporting modules:
 MCP is an adapter, not the product scope. Elixis exposes the same synthesis engine through three technical surfaces:
 
 - CLI: `python -m elixis run --text "Athena, Batman" --lens brand --json`
+- CLI: `python -m elixis configure` asks for the model once and writes `.env`; `python -m elixis install-soul --agent <claude-code|cursor|windsurf|openclaw>` writes the synthesized identity where that agent reads it
 - CLI: `python -m elixis ingest --github https://github.com/KyaniteLabs/Elixis --kit --artifact html`
 - HTTP API: `python -m elixis serve --port 3110`; routes are defined in `openapi.yaml`
 - MCP stdio adapter: `python -m elixis mcp`
@@ -43,6 +46,8 @@ Useful CLI commands:
 ```bash
 python -m elixis --version
 python -m elixis serve --port 3110
+python -m elixis configure
+python -m elixis install-soul --agent openclaw --file references.txt
 python -m elixis run --file references.txt --lens design --json
 python -m elixis extract --text "Athena, Batman, Miyamoto Musashi"
 python -m elixis patterns --stdin < references.txt
@@ -187,10 +192,12 @@ Admin-protected cache deletion.
 
 ## Configuration
 
+`elixis configure` asks the four model questions once (provider, base URL, model, API key; each with a default) and writes `.env` in the current directory with mode 0600, replacing only the `LLM_*` keys. The key is typed hidden or read with `--api-key-env NAME`; it never appears in argv or output. Non-interactive: `elixis configure --provider <p> --base-url <u> --model <m> --api-key-env NAME`.
+
 Environment variables:
 - `LLM_BASE_URL` — API base URL (default: `http://localhost:11434`)
 - `LLM_MODEL` — Model name (default: `gemma-4b`)
-- `LLM_PROVIDER` — `ollama` (default), `openai`, or `anthropic`
+- `LLM_PROVIDER` — `ollama` (default), `openai`, `anthropic`, or `none` (no model yet: `serve`, `run` and `install-soul` say `No model configured. Run: elixis configure`)
 - `LLM_API_KEY` — API key for cloud providers
 - GLM 5.1 cloud example: `LLM_PROVIDER=openai`, `LLM_BASE_URL=https://api.z.ai/api/paas/v4`, `LLM_MODEL=glm-5.1`, `ZAI_API_KEY=<secret>`
 - Kimi cloud example: `LLM_PROVIDER=openai`, `LLM_BASE_URL=https://api.moonshot.ai/v1`, `LLM_MODEL=kimi-k2.6`, `KIMI_API_KEY=<secret>`
@@ -246,13 +253,15 @@ The identity lens generates SOUL.md documents with this structure:
 
 ## Quick Start
 
+Open the hosted page first: https://kyanitelabs.github.io/Elixis/
+
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python app.py
-# Open http://localhost:3110
+uv tool install git+https://github.com/KyaniteLabs/Elixis.git   # or: pipx install git+https://github.com/KyaniteLabs/Elixis.git
+elixis configure                                                   # asks once; each answer has a default; writes .env here
+elixis install-soul --agent openclaw --text "who you are, what you make"   # writes ~/.openclaw/workspace/SOUL.md
 ```
+
+The browser UI at http://localhost:3110 runs from a checkout: `python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`, then `python -m elixis configure` and `python app.py` (or `python -m elixis serve`). `.env` is read from the working directory, then from the checkout root; environment variables win over both.
 
 ## Docker
 
@@ -265,12 +274,14 @@ docker run -p 3110:3110 elixis
 
 | System | How to use Elixis output |
 |--------|---------------------------|
-| OpenClaw | Drop SOUL.md into `~/.openclaw/workspace/` |
+| OpenClaw | `elixis install-soul --agent openclaw` writes `~/.openclaw/workspace/SOUL.md` |
 | SoulClaw | Native Soul Spec v0.5 support |
-| Claude Code | Paste into `~/.claude/CLAUDE.md` |
-| Cursor | Paste into `.cursorrules` |
-| Windsurf | Paste into `.windsurfrules` |
-| Any LLM | Prepend SOUL.md to system prompt |
+| Claude Code | `elixis install-soul --agent claude-code` writes `~/.claude/elixis-SOUL.md` and adds one `@~/.claude/elixis-SOUL.md` import line to `~/.claude/CLAUDE.md` |
+| Cursor | `elixis install-soul --agent cursor` manages one marked block in `.cursorrules` |
+| Windsurf | `elixis install-soul --agent windsurf` manages one marked block in `.windsurfrules` |
+| Any LLM | `elixis install-soul --path <file>` writes the whole file; prepend it to the system prompt |
+
+`install-soul` takes the identity from a stored run (`--run <id>`, or `--run latest`) or synthesizes one now (`--text "…"` / `--file refs.txt`), asks once for the agent when `--agent` is omitted, backs up an existing file as `<file>.elixis-backup-<stamp>` before the first write, and with `--dry-run` prints the diff and writes nothing.
 
 ## License
 
