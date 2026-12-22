@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import elixis
 from elixis import __main__ as cli
 from elixis import configure
 
@@ -279,54 +281,100 @@ class ModelConfigured(unittest.TestCase):
         )
 
 
+class CwdAllowlist(unittest.TestCase):
+    def test_the_working_directory_may_set_exactly_the_keys_configure_writes(self):
+        self.assertEqual(set(elixis.CWD_ENV_KEYS), set(configure.MANAGED_KEYS))
+
+
+# Every key the tests plant; the parent environment is stripped of them first
+# so "absent" is a statement about the loader, not about this machine.
+_PLANTED = (
+    *configure.MANAGED_KEYS,
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "ADMIN_API_KEY",
+    "CORS_ORIGINS",
+    "ZAI_API_KEY",
+)
+
+
 class DotenvFromWorkingDirectory(unittest.TestCase):
     """The loader runs at import, so these run a fresh process in a chosen directory."""
 
-    def _fresh_process_env(self, tmp, extra=None):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("LLM_")}
+    def _import_in(self, cwd, code, extra=None, pythonpath=None):
+        env = {k: v for k, v in os.environ.items() if k not in _PLANTED}
         env.update(extra or {})
-        env["PYTHONPATH"] = REPO_ROOT
-        return env
+        env["PYTHONPATH"] = pythonpath or REPO_ROOT
+        return subprocess.run([sys.executable, "-c", code], cwd=cwd, env=env, capture_output=True, text=True, timeout=60, check=False)
 
-    def test_working_directory_env_is_loaded(self):
+    def test_working_directory_env_sets_only_the_llm_keys(self):
+        # A .env in whatever folder `elixis` runs in may carry the model keys
+        # `elixis configure` writes and nothing else: no proxy, no trust store,
+        # no admin key (Security SE07-F089).
+        planted = {
+            "LLM_PROVIDER": "openai",
+            "LLM_BASE_URL": "http://127.0.0.1:9/v1",
+            "LLM_FALLBACK_URL": "http://127.0.0.1:10/v1",
+            "LLM_MODEL": "cwd-model",
+            "LLM_CLASSIFY_MODEL": "cwd-classifier",
+            "LLM_API_KEY": "cwd-key",
+            "HTTPS_PROXY": "http://127.0.0.1:9",
+            "HTTP_PROXY": "http://127.0.0.1:9",
+            "SSL_CERT_FILE": "/tmp/planted-ca.pem",
+            "SSL_CERT_DIR": "/tmp/planted-certs",
+            "ADMIN_API_KEY": "cwd-admin",
+            "CORS_ORIGINS": "*",
+            "ZAI_API_KEY": "cwd-zai",
+        }
+        names = list(planted)
+        names.append("FIRST_DOTENV_PATH")
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, ".env"), "w", encoding="utf-8") as fh:
-                fh.write('LLM_MODEL="cwd-model"\nADMIN_API_KEY=*** cwd\n')
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    "import json, os, elixis; "
-                    "print(json.dumps([os.environ.get('LLM_MODEL'), os.environ.get('ADMIN_API_KEY'), elixis.dotenv_paths()[0]]))",
-                ],
-                cwd=tmp,
-                env=self._fresh_process_env(tmp),
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
+                fh.write("".join(f"{k}={v}\n" for k, v in planted.items()))
+            code = (
+                "import json, os, elixis; "
+                f"names = {names!r}; "
+                "print(json.dumps([os.environ.get(k) for k in names[:-1]] + [elixis.dotenv_paths()[0]]))"
             )
+            proc = self._import_in(tmp, code)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        model, admin, first = json.loads(proc.stdout)
-        self.assertEqual(model, "cwd-model")
-        self.assertEqual(admin, "*** cwd")
+        *values, first = json.loads(proc.stdout)
+        seen = dict(zip(names[:-1], values))
         self.assertEqual(first, os.path.join(tmp, ".env"))
+        for key in configure.MANAGED_KEYS:
+            self.assertEqual(seen[key], planted[key], key)
+        for key in ("HTTPS_PROXY", "HTTP_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "ADMIN_API_KEY", "CORS_ORIGINS", "ZAI_API_KEY"):
+            self.assertIsNone(seen[key], key)
 
     def test_environment_wins_over_the_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, ".env"), "w", encoding="utf-8") as fh:
                 fh.write("LLM_MODEL=cwd-model\n")
-            proc = subprocess.run(
-                [sys.executable, "-c", "import os, elixis; print(os.environ.get('LLM_MODEL'))"],
-                cwd=tmp,
-                env=self._fresh_process_env(tmp, {"LLM_MODEL": "env-model"}),
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
+            proc = self._import_in(tmp, "import os, elixis; print(os.environ.get('LLM_MODEL'))", {"LLM_MODEL": "env-model"})
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.strip(), "env-model")
+
+    def test_the_package_directory_file_keeps_every_key(self):
+        # The file next to the package (the checkout root) is the deployer's:
+        # every key, as before this change. A minimal package copy keeps the
+        # real checkout's .env, whatever it holds, out of the measurement.
+        code = "import json, os, elixis; print(json.dumps([os.environ.get('ADMIN_API_KEY'), os.environ.get('LLM_MODEL')]))"
+        with tempfile.TemporaryDirectory() as tmp:
+            package_root = os.path.join(tmp, "checkout")
+            os.makedirs(os.path.join(package_root, "elixis"))
+            shutil.copy(os.path.join(REPO_ROOT, "elixis", "__init__.py"), os.path.join(package_root, "elixis", "__init__.py"))
+            with open(os.path.join(package_root, ".env"), "w", encoding="utf-8") as fh:
+                fh.write("ADMIN_API_KEY=package-admin\nLLM_MODEL=package-model\n")
+            elsewhere = os.path.join(tmp, "elsewhere")
+            os.mkdir(elsewhere)
+            proc = self._import_in(elsewhere, code, pythonpath=package_root)  # a different working directory
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout), ["package-admin", "package-model"])
+            proc = self._import_in(package_root, code, pythonpath=package_root)  # the checkout root itself
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout), ["package-admin", "package-model"])
 
 
 def _parser_help():

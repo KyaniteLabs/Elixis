@@ -4,13 +4,31 @@ import os as _os
 
 __version__ = "1.1.0"
 
+# The keys a .env found in the working directory may set at import: exactly
+# the LLM_* keys `elixis configure` writes (configure.MANAGED_KEYS; a test in
+# tests/test_configure.py keeps the two equal). Nothing else in that file is
+# trusted, so a repository that ships a .env cannot redirect proxies, replace
+# the TLS trust store or grant admin to whoever runs `python -m elixis` inside
+# it (Security SE07-F089). The file next to the package keeps every key.
+CWD_ENV_KEYS = frozenset(
+    {
+        "LLM_PROVIDER",
+        "LLM_BASE_URL",
+        "LLM_FALLBACK_URL",
+        "LLM_MODEL",
+        "LLM_CLASSIFY_MODEL",
+        "LLM_API_KEY",
+    }
+)
+
 
 def dotenv_paths():
     """Where .env is read from at import; the first file sets a key, the rest skip it.
 
-    The working directory first (where `elixis configure` writes it), then the
-    directory above the package (the repository root in a checkout). Values
-    already in the environment always win, so deployments keep control.
+    The working directory first (where `elixis configure` writes it; only
+    ``CWD_ENV_KEYS`` are taken from there), then the directory above the
+    package (the repository root in a checkout; every key). Values already in
+    the environment always win, so deployments keep control.
     """
     package_root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
     paths = []
@@ -27,9 +45,20 @@ def _load_dotenv(path=None):
 
     Stdlib-only replacement for python-dotenv. Ignores comments and blank
     lines; does not expand values; never overrides existing environment
-    variables so real deployments keep control.
+    variables so real deployments keep control. With ``path`` exactly that
+    file is read and every key is taken. Without it the candidates come from
+    ``dotenv_paths()``: the working-directory file may set only
+    ``CWD_ENV_KEYS``, the package directory's file every key (when the two are
+    the same file, as when running from a checkout root, it is the package
+    file, so every key is taken, as before).
     """
-    for candidate in [path] if path else dotenv_paths():
+    if path:
+        candidates = [(path, None)]
+    else:
+        paths = dotenv_paths()
+        candidates = [(candidate, CWD_ENV_KEYS) for candidate in paths[:-1]]
+        candidates.append((paths[-1], None))
+    for candidate, allowed in candidates:
         try:
             with open(candidate, encoding="utf-8") as f:
                 lines = f.readlines()
@@ -42,7 +71,7 @@ def _load_dotenv(path=None):
             key, _, value = line.partition("=")
             key = key.strip()
             value = value.strip().strip("'\"")
-            if key and key not in _os.environ:
+            if key and key not in _os.environ and (allowed is None or key in allowed):
                 _os.environ[key] = value
     return {}
 
