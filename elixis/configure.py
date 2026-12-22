@@ -1,9 +1,12 @@
 """`elixis configure`: ask for the model once and write it to .env.
 
 Standard library only. The written file carries the ``LLM_*`` keys of the
-product's own template (``.env.example``); every unrelated line already in the
-file stays as it was. The API key is read from a hidden prompt or from an
-environment variable and never travels through argv or stdout.
+product's own template (``.env.example``); every line the questions do not
+cover — unrelated keys, and managed keys this run does not write — stays as it
+was. Before an existing file is first rewritten a private copy is kept next to
+it as ``<file>.elixis-backup-<stamp>``. The API key is read from a hidden
+prompt or from an environment variable and never travels through argv or
+stdout.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import getpass
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass
 
 NO_MODEL_LINE = "No model configured. Run: elixis configure"
@@ -78,16 +82,28 @@ class ConfigureError(Exception):
 
 @dataclass
 class ConfigureResult:
-    """What was written. ``values`` holds the key: show it with ``summary()``."""
+    """What was written. ``values`` holds the key: show it with ``summary()``.
+
+    ``backup`` is the private copy of the file as it was (None when nothing
+    changed or the file is new); ``kept`` names the managed keys left in the
+    file exactly as found because this run did not ask about them.
+    """
 
     path: str
     values: dict
+    backup: str | None = None
+    kept: tuple = ()
 
     def summary(self) -> str:
         shown = " ".join(f"{k}={v}" for k, v in self.values.items() if k != "LLM_API_KEY")
         if "LLM_API_KEY" in self.values:
             shown += " LLM_API_KEY=***"
-        lines = [f"wrote {self.path} (mode 0600): {shown}"]
+        lines = []
+        if self.backup:
+            lines.append(f"backup: {self.backup}")
+        lines.append(f"wrote {self.path} (mode 0600): {shown}")
+        if self.kept:
+            lines.append("kept as written (not asked): " + " ".join(self.kept))
         if self.values.get("LLM_PROVIDER") != "none":
             lines.append("next: elixis serve  (http://localhost:3110)")
         return "\n".join(lines)
@@ -148,7 +164,14 @@ def provider_values(
 
 
 def render_env(existing: str | None, values: dict) -> str:
-    """Existing .env text with the managed keys replaced; unrelated lines kept."""
+    """Existing .env text with the managed keys replaced; unrelated lines kept.
+
+    A managed key this run writes takes its new value at the line's first
+    position. A managed key it does not write — ``LLM_FALLBACK_URL`` and
+    ``LLM_CLASSIFY_MODEL``, which no question covers, or the model keys under
+    provider ``none`` — was not asked about, so its line stays exactly as the
+    user wrote it (Security SE07-F090).
+    """
     kept: list[str] = []
     written: set[str] = set()
     for raw in (existing or "").split("\n"):
@@ -156,8 +179,8 @@ def render_env(existing: str | None, values: dict) -> str:
         key = None
         if "=" in line and not line.strip().startswith("#"):
             key = line.split("=", 1)[0].strip()
-        if key in MANAGED_KEYS:
-            if key in values and key not in written:
+        if key in MANAGED_KEYS and key in values:
+            if key not in written:
                 kept.append(f"{key}={_format(values[key])}")
                 written.add(key)
             continue
@@ -298,6 +321,24 @@ def _format(value: str) -> str:
     return f'"{value}"' if _NEEDS_QUOTES.search(value) else value
 
 
+def _backup(real: str, text: str) -> str:
+    """A 0600 copy of the file as it was, next to it: ``<file>.elixis-backup-<stamp>``.
+
+    The stamp is the local time to the second; a second run in the same
+    second gets ``-1``, ``-2``, ... (the same scheme as ``elixis install-soul``).
+    """
+    base = f"{real}.elixis-backup-{time.strftime('%Y%m%d-%H%M%S')}"
+    candidate, number = base, 1
+    while os.path.lexists(candidate):
+        candidate = f"{base}-{number}"
+        number += 1
+    fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", **_IO) as fh:
+        fh.write(text)
+    os.chmod(candidate, 0o600)  # whatever the umask allowed, the copy is private
+    return candidate
+
+
 def _write(real: str, values: dict) -> ConfigureResult:
     try:
         with open(real, **_IO) as fh:
@@ -306,9 +347,16 @@ def _write(real: str, values: dict) -> ConfigureResult:
         existing = None
     except OSError as exc:
         raise ConfigureError(f"cannot read {real}: {exc}") from exc
+    text = render_env(existing, values)
+    backup = None
+    kept: tuple = ()
     try:
-        path = write_env(real, text=render_env(existing, values))
+        if existing is not None:
+            if text != existing:
+                backup = _backup(real, existing)
+            kept = tuple(k for k in MANAGED_KEYS if k not in values and k in read_env(real))
+        path = write_env(real, text=text)
     except OSError as exc:
         creates = "create" if existing is None else "rewrite"
         raise ConfigureError(f"cannot {creates} {real}: {exc}") from exc
-    return ConfigureResult(path=path, values=values)
+    return ConfigureResult(path=path, values=values, backup=backup, kept=kept)
