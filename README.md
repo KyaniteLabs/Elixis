@@ -1,7 +1,7 @@
 # Elixis
 
 <p align="center">
-  <img src="branding/elixis-512.png" alt="Elixis icon: a labradorite chamber holding a citrine perceptron" width="160">
+  <img src="branding/elixis-hero.webp" alt="Elixis — local-first AI pattern synthesis engine by KyaniteLabs" width="100%">
 </p>
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
